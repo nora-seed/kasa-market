@@ -1,0 +1,26 @@
+{
+  "name": "Market Kasa — Fotoğraftan Fiyat Okuyan Akıllı Kasa",
+  "short_name": "Market Kasa",
+  "description": "Market raf etiketlerinin fotoğrafını çek, fiyatları otomatik oku, kasa fişi gibi topla ve bütçeni takip et.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#091114",
+  "theme_color": "#091114",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -261,6 +261,19 @@ html, body {
   padding: 12px;
 }
 
+.history-card {
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.history-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.history-card:active {
+  transform: scale(0.985);
+}
+
 h2, h3 { margin: 0 0 8px; letter-spacing: -0.02em; }
 .muted { color: var(--text-muted); font-size: 0.88rem; }
 .small { font-size: 0.8rem; }

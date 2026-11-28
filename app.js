@@ -56,14 +56,30 @@
 
   function parseTRPrice(str) {
     if (typeof str === 'number') return isFinite(str) ? Math.round(str * 100) / 100 : NaN;
-    let s = String(str || '').trim().replace(/[₺TLtl\s]/g, '');
+    let s = String(str || '').trim();
     if (!s) return NaN;
-    // Handle both 1.250,90 and 129,90 and 129.90
+
+    // Normalizasyon: TL, ₺, TRY, KR, KURUŞ temizle
+    s = s.replace(/(?:TL|₺|TRY|kuru[sş]|kr)/gi, '').trim();
+
+    // Tireli kuruşsuz gösterim örn: 85,- veya 85.- -> 85
+    s = s.replace(/[,.]\s*[-–—]/g, '');
+
+    // Binlik ayracı ve ondalık ayracı çözümleme
+    // Örn: 1.250,90 veya 1,250.90
     if (s.includes(',') && s.includes('.')) {
-      s = s.replace(/\./g, '').replace(',', '.');
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        s = s.replace(/\./g, '').replace(',', '.');
+      } else {
+        s = s.replace(/,/g, '');
+      }
     } else if (s.includes(',')) {
       s = s.replace(',', '.');
     }
+
+    // Harici karakterleri temizle
+    s = s.replace(/[^0-9.]/g, '');
+
     const n = parseFloat(s);
     return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
   }
@@ -306,6 +322,80 @@
   }
 
   /* ==================== GEÇMİŞ VIEW ==================== */
+  function openReceiptModal(receiptId) {
+    const r = state.history.find((x) => x.id === receiptId);
+    if (!r) return;
+
+    const modal = document.getElementById('receipt-modal');
+    const body = document.getElementById('receipt-modal-body');
+    const dStr = new Date(r.date).toLocaleString('tr-TR', {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+
+    body.innerHTML = `
+      <div class="receipt-paper" style="margin-bottom:12px;">
+        <div class="receipt-center">
+          <div style="font-size:1.15rem;font-weight:900;">${esc((r.market || 'MARKET').toUpperCase())}</div>
+          <div>KASA ALIŞVERİŞ FİŞİ</div>
+          <div style="font-size:0.75rem;color:#475569;margin-top:3px;">${esc(dStr)}</div>
+        </div>
+        <hr class="receipt-hr" />
+        ${r.items.map((it) => `
+          <div class="receipt-line">
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              ${esc(it.name)} ${it.qty > 1 ? `(${it.qty}x${formatTL(it.price)})` : ''}
+            </span>
+            <strong>${formatTL(it.price * it.qty)}</strong>
+          </div>
+        `).join('')}
+        <hr class="receipt-hr" />
+        <div class="receipt-line">
+          <span>Toplam Kalem / Adet</span>
+          <span>${r.items.length} çeşit / ${r.totalQty || r.items.reduce((a, b) => a + b.qty, 0)} adet</span>
+        </div>
+        <div class="receipt-total-line">
+          <span>TOPLAM TUTAR</span>
+          <span>${formatTL(r.total)}</span>
+        </div>
+        <hr class="receipt-hr" />
+        <div class="receipt-center" style="font-size:0.74rem;color:#64748b;">
+          Market Kasa ile kaydedildi.<br/>Fiş ID: ${esc(r.id)}
+        </div>
+      </div>
+
+      <div class="btn-row" style="justify-content:space-between;">
+        <button class="btn btn-danger btn-sm" id="btn-modal-del-receipt">🗑️ Fişi Sil</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" id="btn-modal-share-receipt">📤 Paylaş</button>
+          <button class="btn btn-primary btn-sm" id="btn-modal-close-receipt">Kapat</button>
+        </div>
+      </div>
+    `;
+
+    modal.classList.add('open');
+
+    document.getElementById('btn-modal-close-receipt').onclick = () => modal.classList.remove('open');
+    document.getElementById('btn-modal-del-receipt').onclick = () => {
+      if (!confirm('Bu fişi geçmişten silmek istediğinize emin misiniz?')) return;
+      state.history = state.history.filter((x) => x.id !== receiptId);
+      saveState();
+      modal.classList.remove('open');
+      renderGecmis();
+      showToast('Fiş silindi');
+    };
+
+    document.getElementById('btn-modal-share-receipt').onclick = () => {
+      const txt = buildReceiptText(r.market || 'MARKET', dStr, r.items, r.total);
+      if (navigator.share) {
+        navigator.share({ title: `${r.market} Market Fişi`, text: txt }).catch(() => {});
+      } else {
+        navigator.clipboard.writeText(txt)
+          .then(() => showToast('Fiş panoya kopyalandı!'))
+          .catch(() => showToast('Kopyalanamadı'));
+      }
+    };
+  }
+
   function renderGecmis() {
     const el = document.getElementById('view-gecmis');
     const now = new Date();
@@ -329,41 +419,45 @@
         </div>
         <span class="badge badge-ok">${state.history.length} fiş</span>
       </div>
+      <div class="muted small" style="margin: 0 4px 8px;">💡 Ayrıntılı termal fişi açmak için istediğiniz kayda dokunun:</div>
       ${state.history.map((h) => {
         const dStr = new Date(h.date).toLocaleString('tr-TR', {
           day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
         });
+        const previewItems = h.items.slice(0, 3);
+        const moreCount = h.items.length - previewItems.length;
+
         return `
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div class="card history-card" data-open-receipt="${h.id}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px;">
               <div>
-                <strong>${esc(h.market)}</strong>
-                <div class="muted small">${esc(dStr)} • ${h.totalQty} adet</div>
+                <strong style="font-size:1.02rem;">🧾 ${esc(h.market)}</strong>
+                <div class="muted small">${esc(dStr)} • ${h.totalQty || h.items.reduce((a,b)=>a+b.qty,0)} adet • ${h.items.length} çeşit</div>
               </div>
               <div style="text-align:right;">
-                <div style="font-size:1.15rem;font-weight:800;color:var(--accent);">${formatTL(h.total)}</div>
-                <button class="btn btn-sm" data-del-hist="${h.id}" style="margin-top:4px;">🗑️ Sil</button>
+                <div style="font-size:1.2rem;font-weight:800;color:var(--accent);">${formatTL(h.total)}</div>
+                <span class="badge badge-info" style="margin-top:2px;font-size:0.7rem;">Fişi Aç ↗</span>
               </div>
             </div>
-            <div class="card-soft small">
-              ${h.items.map((it) => `
+            <div class="card-soft small" style="pointer-events:none;">
+              ${previewItems.map((it) => `
                 <div style="display:flex;justify-content:space-between;padding:2px 0;">
-                  <span>${esc(it.name)} ${it.qty > 1 ? `(${it.qty}x)` : ''}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:8px;">
+                    ${esc(it.name)} ${it.qty > 1 ? `(${it.qty}x)` : ''}
+                  </span>
                   <strong>${formatTL(it.price * it.qty)}</strong>
                 </div>
               `).join('')}
+              ${moreCount > 0 ? `<div class="muted" style="text-align:center;padding-top:4px;font-size:0.75rem;">... ve ${moreCount} ürün daha</div>` : ''}
             </div>
           </div>
         `;
       }).join('')}
     `;
 
-    el.querySelectorAll('[data-del-hist]').forEach((b) => {
-      b.addEventListener('click', () => {
-        state.history = state.history.filter((x) => x.id !== b.dataset.delHist);
-        saveState();
-        renderGecmis();
-        showToast('Fiş silindi');
+    el.querySelectorAll('[data-open-receipt]').forEach((card) => {
+      card.addEventListener('click', () => {
+        openReceiptModal(card.dataset.openReceipt);
       });
     });
   }
@@ -421,12 +515,14 @@
   async function callGeminiVision(scanDataUrl) {
     const base64 = scanDataUrl.split(',')[1];
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.geminiApiKey)}`;
-    const prompt = `Bu Türkiye'deki bir market raf etiketi veya ürün fotoğrafıdır. Fotoğraftaki ürün adını ve güncel satış fiyatını (TL) çıkar.
-Kurallar:
-- İndirimli / kampanyalı yeni fiyat varsa indirimli güncel fiyatı al (üstü çizili eski fiyatı alma).
-- Birim fiyat (kg/lt fiyatı) yerine paketin/ürünün kendi satış fiyatını al.
-- Birden fazla etiket görünüyorsa hepsini listele.
-- Sadece şu geçerli JSON formatında yanıt ver, başka hiçbir metin yazma:
+    const prompt = `Bu bir market raf etiketi, ürün ambalajı veya barkod etiketidir. Fotoğraftaki ürün adını ve güncel satış fiyatını (Türk Lirası / TL) tespit et.
+Fiyat okuma kuralları:
+- İndirimli / sarı etiketli / kampanyalı yeni fiyat varsa kesinlikle onu al (üstü çizili eski fiyatı alma).
+- Birim fiyat (kg/lt/adet birim maliyeti) yerine paketin/ürünün kasadaki net satış fiyatını al.
+- Kuruşsuz tam fiyatlar olabilir (örn: 85 TL, 120,-, ₺45). Bunları da tam sayı olarak doğru oku.
+- Kuruşlu fiyatlar (örn: 49,90 TL, 19.50, 79 ₺ 95 kr, 32,5) kuruşlarıyla birlikte ondalıklı sayı olarak alınmalı.
+- Birden fazla etiket varsa hepsini ayrı ayrı listele.
+- Sadece geçerli JSON döndür, başka açıklama yazma:
 {"items":[{"name":"Ürün Adı","price":129.90}]}`;
 
     const res = await fetch(endpoint, {
@@ -472,41 +568,103 @@ Kurallar:
   }
 
   function extractPricesFromOCR(rawText) {
-    // Clean dates (dd.mm.yyyy) and long barcodes (7+ digits)
-    const cleaned = rawText
-      .replace(/\b\d{2}[./-]\d{2}[./-]\d{2,4}\b/g, ' ')
-      .replace(/\b\d{7,}\b/g, ' ');
+    if (!rawText) return { prices: [], guessedName: '' };
+
+    // 0. Önce tireli kuruşsuz fiyatları (örn: 120,- veya 85.-) yakalamak için metni hazırla
+    const dashMatches = [];
+    const dashPreRegex = /\b(\d{1,4})\s*[,.]\s*[-–—]+/g;
+    let dm;
+    while ((dm = dashPreRegex.exec(rawText)) !== null) {
+      const val = parseInt(dm[1], 10);
+      if (!isNaN(val) && val >= 1 && val <= 40000) {
+        dashMatches.push(val);
+      }
+    }
+
+    // Yaygın OCR harf-sayı karışıklıklarını ve sembollerini normalize et
+    let text = rawText
+      .replace(/[₺]/g, ' TL ')
+      .replace(/[\u20BA]/g, ' TL ') // Turkish Lira sign
+      .replace(/\b(TRY|YTL)\b/gi, ' TL ')
+      .replace(/\b(KURUS|KURUŞ|KRS|KRŞ)\b/gi, ' KR ')
+      .replace(/\b(\d{2})[./-](\d{2})[./-](\d{2,4})\b/g, ' ') // Tarihleri temizle
+      .replace(/\b\d{7,}\b/g, ' '); // 7+ haneli barkodları temizle
 
     const candidates = [];
-    // Match 129,90 or 1.249,90 or 49.95 or ₺ 75,00
-    const decRegex = /(?:₺|TL)?\s*(\d{1,4}(?:\.\d{3})?[,.]\d{2})\s*(?:₺|TL)?/gi;
+    const pushPrice = (val, score = 0) => {
+      const num = Number(val);
+      if (!isNaN(num) && num >= 0.5 && num <= 40000) {
+        candidates.push({ val: Math.round(num * 100) / 100, score });
+      }
+    };
+
+    // Tireli kuruşsuz fiyatları en yüksek öncelikle ekle
+    dashMatches.forEach((val) => pushPrice(val, 12));
+
+    // 1. Örnek: "129 TL 50 KR" veya "129 TL 50" veya "129TL50"
+    const liraKurusRegex = /\b(\d{1,4})\s*(?:TL)\s*(\d{1,2})\s*(?:KR)?\b/gi;
     let m;
-    while ((m = decRegex.exec(cleaned)) !== null) {
+    while ((m = liraKurusRegex.exec(text)) !== null) {
+      const lira = parseInt(m[1], 10);
+      const krStr = m[2].length === 1 ? m[2] + '0' : m[2];
+      const kurus = parseInt(krStr, 10);
+      pushPrice(lira + (kurus / 100), 10);
+    }
+
+    // 2. Ondalık fiyatlar: 129,90 - 1.250,50 - 49.95 - 29,9
+    const decRegex = /(?:TL\s*)?(\b\d{1,4}(?:\.\d{3})?[,.]\d{1,2})\s*(?:TL|KR)?\b/gi;
+    while ((m = decRegex.exec(text)) !== null) {
       const val = parseTRPrice(m[1]);
-      if (!isNaN(val) && val > 0.2 && val < 50000) {
-        candidates.push(val);
+      pushPrice(val, 8);
+    }
+
+    // 3. Kuruşsuz net TL fiyatlar: "85 TL", "TL 85", "120 TL"
+    const intTLRegex = /(?:TL\s*(\d{1,4})\b|\b(\d{1,4})\s*TL\b)/gi;
+    while ((m = intTLRegex.exec(text)) !== null) {
+      const val = parseInt(m[1] || m[2], 10);
+      pushPrice(val, 7);
+    }
+
+    // 4. Etikette boşlukla ayrılmış kuruşlar (BİM/A101 etiketlerinde büyük TL, üstte küçük kuruş: örn "129  90")
+    const spacedDecRegex = /\b(\d{1,3})\s{1,3}(\d{2})\s*(?:TL)?\b/g;
+    while ((m = spacedDecRegex.exec(text)) !== null) {
+      const lira = parseInt(m[1], 10);
+      const kr = parseInt(m[2], 10);
+      if (lira >= 1 && lira <= 999 && kr < 100) {
+        pushPrice(lira + (kr / 100), 6);
       }
     }
 
-    // Also match integer prices explicitly paired with TL / ₺ (e.g., 85 TL, ₺120)
-    const intRegex = /(?:(?:₺|TL)\s*(\d{1,4})\b|\b(\d{1,4})\s*(?:₺|TL))/gi;
-    while ((m = intRegex.exec(cleaned)) !== null) {
-      const val = parseTRPrice(m[1] || m[2]);
-      if (!isNaN(val) && val >= 1 && val < 50000) {
-        candidates.push(val);
+    // 5. Kuruşsuz sadece sayı olan etiket satırları (tek başına 85, 120 gibi duran)
+    const lines = text.split(/\r?\n/);
+    lines.forEach((l) => {
+      const trimmed = l.trim();
+      if (/^\d{1,4}$/.test(trimmed)) {
+        const val = parseInt(trimmed, 10);
+        if (val >= 2 && val <= 3000) {
+          pushPrice(val, 3);
+        }
+      }
+    });
+
+    // Puanlarına göre sırala ve benzersizleştir
+    candidates.sort((a, b) => b.score - a.score);
+    const seen = new Set();
+    const unique = [];
+    for (const c of candidates) {
+      if (!seen.has(c.val)) {
+        seen.add(c.val);
+        unique.push(c.val);
       }
     }
 
-    // Deduplicate preserving order
-    const unique = Array.from(new Set(candidates));
-
-    // Guess a product name from longest alphabetic line
-    const lines = rawText
+    // Ürün adı tahmin et
+    const textLines = rawText
       .split(/\r?\n/)
       .map((l) => l.replace(/[^a-zA-ZçğıöşüÇĞİÖŞÜ0-9\s%]/g, ' ').replace(/\s+/g, ' ').trim())
-      .filter((l) => l.length >= 4 && /[a-zA-ZçğıöşüÇĞİÖŞÜ]{3,}/.test(l) && !/^(KDV|YERLİ|ÜRETİM|BİRİM|FİYAT|TARİH|DEĞİŞİKLİK)/i.test(l));
+      .filter((l) => l.length >= 3 && /[a-zA-ZçğıöşüÇĞİÖŞÜ]{3,}/.test(l) && !/^(KDV|YERLİ|ÜRETİM|BİRİM|FİYAT|TARİH|DEĞİŞİKLİK|TAVSİYE|SON|TÜKETİM|SATIŞ)/i.test(l));
 
-    const guessedName = lines[0] ? lines[0].slice(0, 36) : '';
+    const guessedName = textLines[0] ? textLines[0].slice(0, 36) : '';
     return { prices: unique, guessedName };
   }
 
@@ -810,6 +968,13 @@ Kurallar:
     document.getElementById('close-zoom').addEventListener('click', () => document.getElementById('zoom-modal').classList.remove('open'));
     document.getElementById('zoom-modal').addEventListener('click', (e) => {
       if (e.target.id === 'zoom-modal') e.target.classList.remove('open');
+    });
+
+    // Receipt Modal
+    const recModal = document.getElementById('receipt-modal');
+    document.getElementById('close-receipt').addEventListener('click', () => recModal.classList.remove('open'));
+    recModal.addEventListener('click', (e) => {
+      if (e.target.id === 'receipt-modal') recModal.classList.remove('open');
     });
 
     // Settings Modal

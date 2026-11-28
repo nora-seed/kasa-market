@@ -1,4 +1,4 @@
-const CACHE_NAME = 'market-kasa-v1';
+const CACHE_NAME = 'market-kasa-v2';
 const ASSETS = [
   './',
   './index.html',
